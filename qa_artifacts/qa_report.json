@@ -1,0 +1,17 @@
+{
+  "runs_tested": 50,
+  "lots_auctioned": 285,
+  "elapsed_ms": 322,
+  "deadlocks": 0,
+  "budget_overruns": 0,
+  "wallet_negatives": 0,
+  "stage1_clear_rate_pct": 98.0,
+  "stage2_clear_rate_pct": 94.0,
+  "stage3_clear_rate_pct": 88.0,
+  "early_stage_clears": 114,
+  "strict_judge_refusals": 367,
+  "unsold_lots": 13,
+  "shop_purchases": 173,
+  "ghost_painter_busts": 1,
+  "total_meme_hits": 1368
+}

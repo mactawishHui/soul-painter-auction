@@ -1,0 +1,351 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>灵魂画手拍卖行 v2.24 · Soul Painter Auction Roguelike</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23141824'/%3E%3Ctext x='50%25' y='54%25' dominant-baseline='middle' text-anchor='middle' font-size='38'%3E%F0%9F%8F%9B%EF%B8%8F%3C/text%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="/static/styles.css?v=2.24.0" />
+</head>
+<body>
+  <!-- 顶部精简游戏 HUD (52px) -->
+  <header class="game-hud">
+    <div class="hud-left">
+      <div class="hud-brand" title="灵魂画手拍卖行">🏛️ <span>灵魂拍卖</span></div>
+      <div class="hud-pill stage-pill" id="hud-stage-name" title="当前关卡">S1 · 地下画室</div>
+      <div class="hud-pill lot-pill" id="hud-lot-pill" title="本关拍品进度">🎨 1/3</div>
+      <div class="hud-pill strict-pill" id="hud-strict-pill" title="评委挑剔门槛，低于此分直接¥0拒拍">🧐 ≥44</div>
+      <button type="button" class="hud-pill modifier-pill" id="hud-modifier-pill" title="查看本场规则 / 下关词条预告">🌱 热身</button>
+    </div>
+
+    <div class="hud-center">
+      <div class="quota-meter unified-cash-meter" title="手头累计现金达标即可过关！商店花钱会扣减当前现金">
+        <div class="quota-meta">
+          <span class="quota-label">💰 现金</span>
+          <span class="quota-gap-badge" id="hud-cash-gap">差 ¥1,400</span>
+          <strong class="quota-numbers" id="hud-quota-text">¥0 / ¥1,400</strong>
+        </div>
+        <div class="quota-track">
+          <div class="quota-fill" id="hud-quota-bar-fill" style="width: 0%"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="hud-right">
+      <button class="hud-btn" id="btn-history" title="拍卖对话实录">
+        📜 <span class="badge-count" id="history-count-badge">0</span>
+      </button>
+      <button class="hud-btn" id="btn-xray" title="AI 评委技术透视面板">🔬 X-Ray</button>
+      <button class="hud-btn icon-only" id="btn-config" title="接入魔搭 Qwen-VL / 本地模型">⚙️</button>
+      <button class="hud-btn icon-only active" id="btn-sfx" title="音效开关">🔊</button>
+      <button class="hud-btn icon-only" id="btn-tts" title="语音朗读开关">🎙️</button>
+      <button class="hud-btn icon-only" id="btn-restart" title="重开一局">🔄</button>
+    </div>
+  </header>
+
+  <!-- 全屏 2D 剧场舞台视口 (calc(100vh - 52px), 零滚动!) -->
+  <main class="stage-viewport" id="stage-viewport">
+    <!-- Layer 1: PixiJS v8 60FPS 动态舞台 + 4 位可交互评委小人 -->
+    <div id="pixi-mount"></div>
+
+    <!-- Layer 2: 角色头顶漫画气泡层 & 拍卖官横幅 -->
+    <div id="bubble-layer"></div>
+
+    <!-- 点击评委小人弹出的人设偏好提示浮窗 -->
+    <div id="puppet-inspect-tip" class="puppet-tip hidden"></div>
+
+    <!-- 阶段 1: 紧凑型画室作画台（稳居上方，绝不遮挡台下 4 位活人评委小人！） -->
+    <section id="phase-drawing" class="stage-overlay drawing-studio">
+      <div class="studio-header">
+        <div class="prompt-wrap">
+          <span class="prompt-badge">🎯</span>
+          <h2 id="prompt-title">抽题中…</h2>
+          <div class="prompt-hint-chips" id="prompt-hint"></div>
+        </div>
+        <div class="studio-quick-actions">
+          <span class="reserve-tag" id="prompt-reserve" title="参考起拍价">🏷️ ¥400</span>
+          <button class="mini-btn ghost-btn hidden" id="btn-ghost-draw" title="美院枪手代画（估价+65%，22%概率被验牌识破！）">🧑‍🎨 1</button>
+          <button class="mini-btn" id="btn-reroll-prompt" title="动态元素混搭换题（配Key实时AI出题）">🔀 换题</button>
+          <button class="mini-btn accent-btn" id="btn-quick-draw" title="按当前命题生成差异化灵魂速写">🎲 速写</button>
+          <button class="mini-btn" id="btn-undo" title="撤销上一笔">↩️</button>
+          <button class="mini-btn" id="btn-clear" title="清空画布">🗑️</button>
+        </div>
+      </div>
+
+      <!-- 场次特殊规则横条（第2关起激活 Balatro 盲注式规则，第1关隐藏以保持紧凑） -->
+      <div class="modifier-strip hidden" id="drawing-modifier-strip"></div>
+
+      <!-- 首局 3 秒极简微引导胶囊（无长段说明，可一键关闭） -->
+      <div class="first-run-guide hidden" id="first-run-guide">
+        <span class="guide-steps">✨ <b>3步开拍：</b>① 画几笔或 <b>🎲 速写</b> → ② 选对味 <b>🏷️ 策展签</b> → ③ <b>🔨 上拍</b><i>（👆 点台下评委看雷区）</i></span>
+        <button type="button" class="guide-dismiss-btn" id="btn-dismiss-guide" title="不再提示">✕</button>
+      </div>
+
+      <div class="studio-body">
+        <div class="easel-canvas-wrap" id="drawing-canvas-frame">
+          <canvas id="draw-canvas" width="532" height="300"></canvas>
+          <div class="telemetry-strip" id="telemetry-mini"></div>
+        </div>
+
+        <div class="studio-rail">
+          <!-- 画材与颜色（初始仅黑灰，其余上锁！） -->
+          <div class="rail-block">
+            <div class="rail-title-row">
+              <span>🎨 画材</span>
+              <span class="size-indicator" id="brush-size-label">5px</span>
+            </div>
+            <div class="palette-grid" id="palette-grid"></div>
+            <div class="tool-row" id="tool-bar">
+              <button class="tool-btn active" data-tool="pen" title="画笔">✏️ 笔</button>
+              <button class="tool-btn" data-tool="eraser" title="橡皮">🫧 擦</button>
+              <button class="tool-btn locked" data-tool="spray" title="喷枪（商店解锁）">💨 🔒</button>
+              <button class="tool-btn locked" data-tool="marker" title="荧光笔（商店解锁）">🖍️ 🔒</button>
+            </div>
+            <input type="range" id="brush-size" class="size-slider" min="2" max="20" value="5" />
+          </div>
+
+          <!-- 策展包装（极简零打字负担：选1个风格签 + 可选短题名） -->
+          <div class="rail-block">
+            <div class="rail-title-row" title="策展风格直接影响评委兴趣分"><span>🏷️ 策展签</span></div>
+            <input type="text" id="artwork-title-input" class="title-input" maxlength="14" placeholder="✍️ 画名（可空）" />
+            <div class="curator-tags" id="curator-tag-bar"></div>
+          </div>
+
+          <!-- 单幅消耗道具挂载栏（仅有库存时高亮可选） -->
+          <div class="buff-row" id="buff-toggle-bar"></div>
+
+          <button class="primary-cta" id="btn-submit-painting">🔨 上拍！</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 阶段 2: 实时倒计时拍卖陈列台（居中展示画作 + 左右实时价格与倒计时操作！） -->
+    <section id="phase-auction" class="stage-overlay auction-deck hidden">
+      <!-- 左侧：实时最高价与鉴画标牌 -->
+      <div class="deck-flank left-flank">
+        <div class="price-card">
+          <div class="price-label">🔨 最高出价 <span class="combo-badge hidden" id="live-combo-badge">🔥 x2</span></div>
+          <div class="price-value-wrap">
+            <div class="price-value" id="live-bid-amount">¥0</div>
+            <div class="price-delta-pop hidden" id="price-delta-pop">+¥200</div>
+          </div>
+          <div class="price-leader" id="live-bid-leader">⏳ 等待举牌</div>
+        </div>
+        <div class="appraisal-card" id="live-appraisal-card">
+          <div class="appraisal-vibe" id="live-appraisal-vibe">🔍 鉴画中…</div>
+          <div class="appraisal-meter-wrap">
+            <div class="appraisal-meter-head">
+              <span>🎯 还原度</span>
+              <strong id="live-resemblance-pct">50%</strong>
+            </div>
+            <div class="quota-track"><div class="quota-fill" id="live-resemblance-fill" style="width:50%"></div></div>
+          </div>
+          <div class="appraisal-hooks" id="live-appraisal-desc"></div>
+          <div class="live-buffs" id="live-buff-badges"></div>
+        </div>
+      </div>
+
+      <!-- 中央：剧场聚光灯画架 -->
+      <div class="deck-center">
+        <div class="live-easel" id="easel-frame">
+          <img id="live-painting-img" alt="当前拍品" />
+        </div>
+        <div class="easel-plaque">
+          <strong id="live-lot-title">《无题》</strong>
+          <span class="plaque-tag" id="live-lot-tag">整活抽象</span>
+        </div>
+      </div>
+
+      <!-- 右侧：真实倒计时环（一次/二次/三次）+ 现场互动按钮 -->
+      <div class="deck-flank right-flank">
+        <div class="countdown-card" id="countdown-card">
+          <div class="countdown-ring" id="countdown-ring">
+            <span class="countdown-sec" id="countdown-sec">10.0s</span>
+          </div>
+          <div class="countdown-call" id="countdown-call">鉴赏中…</div>
+        </div>
+
+        <div class="live-actions">
+          <button class="action-btn spotlight-btn" id="btn-spotlight" title="把聚光灯打向某位评委逼其表态（也可直接点下方小人）">
+            🔦 点名 (<span id="spotlight-count">1</span>)
+          </button>
+          <div class="spotlight-picker hidden" id="spotlight-picker"></div>
+          <button class="action-btn urge-btn" id="btn-urge" title="敲钟催拍，刺激宿敌压哨加价">
+            🔔 催拍 (<span id="urge-count">1</span>)
+          </button>
+          <button class="action-btn settle-btn" id="btn-fast-settle" title="快进落槌结算当前最高价">
+            ⚡ 落槌
+          </button>
+          <div class="banter-box" id="banter-box">
+            <div class="banter-head">💬 嘴替反击 <span class="banter-left" id="banter-count">2</span></div>
+            <div class="banter-chips" id="banter-chips"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 阶段 3: 单幅落槌结算卡（支持提前达标立刻过关！） -->
+    <section id="phase-result" class="stage-overlay result-card hidden">
+      <div class="result-stamp" id="result-stamp">🔨 成交！</div>
+      <div class="result-price" id="result-price">¥1,200</div>
+      <div class="result-winner" id="result-winner">👑 阿鲸</div>
+      <div class="result-quote" id="result-quote">「抽象得让人笑不活了」</div>
+
+      <div class="result-progress-box">
+        <div class="rp-top">
+          <span>💰 累计现金</span>
+          <strong id="result-progress-text">¥1,200 / ¥1,400</strong>
+        </div>
+        <div class="quota-track lg">
+          <div class="quota-fill" id="result-progress-fill" style="width: 85%"></div>
+        </div>
+        <div class="rp-wallet" id="result-wallet-text">本关 +¥1,200 · 差 ¥200</div>
+      </div>
+
+      <div class="cleared-banner hidden" id="result-cleared-banner">
+        🎉 现金达标！可直通商店备战
+      </div>
+
+      <div class="result-actions">
+        <button class="primary-cta hidden" id="btn-enter-shop">🛒 进画材商店 →</button>
+        <button class="secondary-cta" id="btn-continue-lot">🎨 下一幅</button>
+        <button class="ghost-link hidden" id="btn-retire-from-result">🏆 领证收官</button>
+      </div>
+    </section>
+
+    <!-- 阶段 4: 关间画材与黑科技商店（Balatro 风格图标卡片！） -->
+    <section id="phase-shop" class="stage-overlay shop-overlay hidden">
+      <div class="shop-header">
+        <div class="shop-title-group">
+          <h2>🛒 黑科技画材店</h2>
+          <span class="shop-rule-pill" title="购买道具直接扣减手头现金，自然拉远与下关目标的距离">⚖️ 花钱 = 扣现金</span>
+        </div>
+        <div class="shop-stats">
+          <div class="shop-stat-box cash">
+            <span>💰 现金</span>
+            <strong id="shop-wallet">¥0</strong>
+          </div>
+          <div class="shop-stat-box rent">
+            <span id="shop-next-stage-name">下关目标</span>
+            <strong id="shop-next-quota">¥5,000</strong>
+            <em id="shop-overhead-tag">差 ¥5,000</em>
+          </div>
+        </div>
+      </div>
+
+      <!-- Balatro 盲注式：提前预告下一关场次规则，纯图标数值徽章，悬停看详情 -->
+      <div class="shop-preview-modifier hidden" id="shop-preview-modifier"></div>
+
+      <div class="shop-grid" id="shop-grid"></div>
+
+      <div class="shop-footer">
+        <button class="secondary-cta" id="btn-shop-retire">🏆 领证收官</button>
+        <button class="primary-cta" id="btn-next-stage">🚀 进下一关 →</button>
+      </div>
+    </section>
+
+    <!-- 阶段 5: 终局防卡死回看坞（关闭手账证弹窗后可随时重看或重开） -->
+    <section id="phase-gameover" class="stage-overlay gameover-dock hidden">
+      <div class="gameover-dock-meta">
+        <span class="gameover-dock-badge">🏆 终局</span>
+        <strong id="gameover-dock-summary">累计 ¥0</strong>
+      </div>
+      <div class="gameover-dock-actions">
+        <button type="button" class="primary-cta" id="btn-reopen-cert">📜 查看手账证</button>
+        <button type="button" class="secondary-cta" id="btn-dock-restart">🔄 再开一局</button>
+      </div>
+    </section>
+
+    <!-- 底部微提示（极简图标胶囊） -->
+    <div class="stage-hint-bar" id="stage-hint-bar">👆 点评委看雷区 · 🎨 对口味才举牌</div>
+  </main>
+
+  <!-- 弹窗 1: 📜 历史拍卖记录（斗地主/三国杀风格，不占主界面！） -->
+  <div class="modal-backdrop hidden" id="modal-history">
+    <div class="modal-card history-modal">
+      <div class="modal-header">
+        <h3>📜 拍卖行完整对话与出价实录</h3>
+        <button class="close-btn" id="btn-close-history">✕</button>
+      </div>
+      <div class="history-list" id="history-list">
+        <div class="empty-tip">开拍后，评委的每一次吐槽、拒拍和飙价都会记录在这里。</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 弹窗 2: ⚙️ 魔搭 Qwen-VL / 本地 LLM 配置 -->
+  <div class="modal-backdrop hidden" id="modal-config">
+    <div class="modal-card config-modal">
+      <div class="modal-header">
+        <h3>⚙️ 多模态鉴画模型配置（可选）</h3>
+        <button class="close-btn" id="btn-close-config">✕</button>
+      </div>
+      <p class="modal-desc">默认无需任何 Key 即可畅玩！若填入免费魔搭 Token（或本地 Ollama 地址），将开启真实 <strong>Qwen-VL</strong> 看图鉴画 + 活人毒舌点评。</p>
+      <div class="cfg-status" id="cfg-provider-status">当前引擎：笔触遥测引擎</div>
+      <label class="cfg-field">
+        <span>API Key（魔搭 Access Token / 留空走本地遥测）</span>
+        <input type="password" id="cfg-api-key" placeholder="ms-xxxxxxxx..." />
+      </label>
+      <label class="cfg-field">
+        <span>Base URL</span>
+        <input type="text" id="cfg-base-url" placeholder="https://api-inference.modelscope.cn/v1" />
+      </label>
+      <div class="cfg-row-2">
+        <label class="cfg-field">
+          <span>VLM 视觉模型</span>
+          <input type="text" id="cfg-vlm-model" placeholder="Qwen/Qwen2.5-VL-72B-Instruct" />
+        </label>
+        <label class="cfg-field">
+          <span>文本点评模型</span>
+          <input type="text" id="cfg-text-model" placeholder="Qwen/Qwen2.5-72B-Instruct" />
+        </label>
+      </div>
+      <div class="modal-footer">
+        <button class="primary-cta" id="btn-save-config">保存并生效</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 弹窗 3: 🏆 终局 / 破产 真迹手账收藏证 -->
+  <div class="modal-backdrop hidden" id="modal-certificate">
+    <div class="modal-card cert-modal">
+      <div class="modal-header">
+        <h3>🏆 拍卖生涯终局 · 真迹收藏手账证</h3>
+        <button class="close-btn" id="btn-close-cert">✕</button>
+      </div>
+      <div class="gameover-banner" id="gameover-reason-banner"></div>
+      <div class="cert-canvas-scroll">
+        <canvas id="cert-canvas"></canvas>
+      </div>
+      <div class="modal-footer">
+        <button class="secondary-cta" id="btn-download-cert">📥 下载高清 PNG 晒图</button>
+        <button class="primary-cta" id="btn-cert-restart">🔄 再开一局冲更高关！</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 侧滑抽屉: 🔬 Agent X-Ray 评委技术透视（华硕最佳 AI NPC 评审专用） -->
+  <aside class="xray-drawer hidden" id="xray-drawer">
+    <div class="modal-header">
+      <h3>🔬 Agent X-Ray 技术透视</h3>
+      <button class="close-btn" id="btn-close-xray">✕</button>
+    </div>
+    <div class="xray-metrics" id="xray-metrics"></div>
+    <div class="xray-list" id="xray-list"></div>
+  </aside>
+
+  <!-- 逆转裁判风戏剧冲击帧 / 截胡过场横幅 -->
+  <div class="impact-flash hidden" id="impact-flash"></div>
+  <div class="cutin-overlay hidden" id="cutin-overlay">
+    <div class="cutin-ribbon" id="cutin-ribbon">
+      <span class="cutin-kicker" id="cutin-kicker">🔥 宿敌截胡！</span>
+      <strong class="cutin-title" id="cutin-title">别抢我精神图腾！</strong>
+    </div>
+  </div>
+
+  <!-- 轻量 Toast 提示栈 -->
+  <div class="toast-stack" id="toast-stack"></div>
+
+  <script type="module" src="/static/app.js?v=2.24.0"></script>
+</body>
+</html>
